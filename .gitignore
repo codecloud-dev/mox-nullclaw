@@ -1,0 +1,4 @@
+home/
+audit.log
+daemon_state.json
+*.log

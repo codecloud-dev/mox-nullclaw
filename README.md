@@ -54,6 +54,17 @@ sudo -u moxclaw HOME=/opt/mox-nullclaw /opt/mox-nullclaw/bin/nullclaw skills lis
 sudo -u moxclaw HOME=/opt/mox-nullclaw /opt/mox-nullclaw/bin/nullclaw cron list
 ```
 
+## 服务器真机实测与模型上下文约束
+
+在 896 MiB 内存 / 2 vCPU 的阿里云试用机上部署后：
+
+- `mox-nullclaw.service` 常驻 **RSS = 2,304 KB（2.25 MiB）**，`/health` 200，`doctor` **18 ok / 2 warnings / 0 errors**。
+- 与本地 Ollama `mox-qwen05`（Qwen2.5-0.5B Q4_K_M）联调时抓包定位到一个物理约束：
+  - 默认工作区文档 + 17 个工具 schema 注入的 system prompt 为 **11,931 tokens**；
+  - 精简工作区文档并把 `agent.tool_dispatcher` 设为 `native` 后降到 **7,896 tokens**（工具与通道能力一项未减）；
+  - 该 0.5B 模型在 2 vCPU 上 prompt eval 约 **3 token/s**，把 `num_ctx` 提到 8k/16k 会使机器进入 swap 并在 120s 内无法完成一次 `agent -m`；而 1024/2048 上下文会直接返回 400 `request exceeds available context size`。
+- 结论：**NullClaw 本体极轻，瓶颈在所选模型而非 Runtime**。要实时跑完整工具集，请给 NullClaw 配具备足够上下文与算力的 provider（远程 API 或更大内存的机器）；官网短 prompt 的 0.5B 推理通道继续保留，两者互不干扰。工作区原始文档已备份到服务器 `/opt/mox-nullclaw/workspace-defaults/`，可随时恢复。
+
 ## 安全边界
 
 - Gateway 只绑定 `127.0.0.1:3000`，`require_pairing: true`，`allow_public_bind: false`，不直接暴露公网。

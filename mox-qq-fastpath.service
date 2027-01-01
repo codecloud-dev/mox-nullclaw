@@ -1,0 +1,19 @@
+[Unit]
+Description=MoX QQ local-model fastpath proxy
+After=network-online.target mox-ai.service
+Wants=mox-ai.service
+
+[Service]
+Type=simple
+User=moxclaw
+Environment=FASTPATH_UPSTREAM=http://127.0.0.1:11436
+ExecStart=/usr/bin/python3 /opt/mox-nullclaw/fastpath_proxy.py
+Restart=on-failure
+RestartSec=2
+MemoryMax=64M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

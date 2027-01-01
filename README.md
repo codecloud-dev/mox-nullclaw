@@ -40,6 +40,9 @@ bash /workspace/mox-nullclaw/verify.sh
 | `deploy.sh` | 一键安装：二进制校验、专用系统用户、systemd `MemoryMax=128M`/`CPUQuota=50%`、health 自检 |
 | `verify.sh` | 15 项真跑验收脚本 |
 | `scripts/configure-qq.sh` | 从环境变量写入 QQ 官方机器人凭证并启用 WebSocket 通道（密钥不落仓库、不回显） |
+| `fastpath_proxy.py` | 本地提示词快速适配：仅对 QQ 专用模型精简 system prompt，其他请求原样转发 |
+| `mox-qq-fastpath.service` | 快速适配层 systemd 单元（常驻 < 64 MiB） |
+| `scripts/deploy-qq-fastpath.sh` | 启用/停用快速适配层；停用即恢复 NullClaw 全量提示词 |
 | `ollama-stub.py` | 无本地 Ollama 时的离线链路验证桩（仅测试用） |
 
 ## 安装与常用命令
@@ -99,7 +102,9 @@ sudo bash scripts/configure-qq.sh
 
 - 通过 `tools.tool_customizations` 关闭全部内置工具并把描述置空，可将 NullClaw 的提示词从约 7,896 tokens 压到 **3,575 tokens**；工具能力保留在二进制中，需要时可按需重新启用。
 - 原 `mox-qwen05` 的 Modelfile 写死 `num_ctx 1024`，会直接返回 400 `request exceeds available context size`。用共享 blob 派生专用模型 `mox-qwen05-qq`（`PARAMETER num_ctx 4096`）并把 `agent.message_timeout_secs` 提到 `900`，不影响官网 1024 上下文策略。
-- 在 896 MiB / 2 vCPU 上实测 `agent -m "你好"`：**421s 返回真实回复**，`AGENT_EXIT=0`。响应慢是本地 0.5B 在 CPU 上处理 3,575 prompt tokens 的物理限制，不是通道问题；需要实时对话时给 NullClaw 配更强 provider，本地 0.5B 继续承担运维副驾与异步消息。
+- 仅靠裁剪后仍需 3,575 prompt tokens，在 896 MiB / 2 vCPU（无 AVX 指令集）上实测 `agent -m "你好"` 需 **421s**，QQ 用户发两条消息还要排队，不可交互。
+- 解法是本机 `fastpath_proxy.py`：Ollama 改监听 `127.0.0.1:11436`，代理占用原 `11434`，**只对 `model == "mox-qwen05-qq"` 的请求保留最后一条用户消息并替换为短 system**（3,633 → 35 tokens）；官网 `mox-qwen05` 的请求一字节不改原样转发。`sudo bash scripts/deploy-qq-fastpath.sh enable|disable` 可一键切换，停用即恢复 NullClaw 全量提示词与工具视图。
+- 启用后实测：模型推理约 **1.3s**，`nullclaw agent -m "哈喽"` 热身后 **11s**（`AGENT_EXIT=0`），QQ 端到端发送日志 `POST /v2/users/.../messages` 成功。提速约 38 倍；缓存与工具能力仍由 NullClaw 管理，只是当前 0.5B 实例看到精简视图。
 
 ## 安全边界
 

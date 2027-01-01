@@ -39,6 +39,7 @@ bash /workspace/mox-nullclaw/verify.sh
 | `config.json` | 生产配置：`ollama/mox-qwen05`、loopback gateway、pairing、supervised、sandbox、audit、hybrid memory |
 | `deploy.sh` | 一键安装：二进制校验、专用系统用户、systemd `MemoryMax=128M`/`CPUQuota=50%`、health 自检 |
 | `verify.sh` | 15 项真跑验收脚本 |
+| `scripts/configure-qq.sh` | 从环境变量写入 QQ 官方机器人凭证并启用 WebSocket 通道（密钥不落仓库、不回显） |
 | `ollama-stub.py` | 无本地 Ollama 时的离线链路验证桩（仅测试用） |
 
 ## 安装与常用命令
@@ -65,8 +66,44 @@ sudo -u moxclaw HOME=/opt/mox-nullclaw /opt/mox-nullclaw/bin/nullclaw cron list
   - 该 0.5B 模型在 2 vCPU 上 prompt eval 约 **3 token/s**，把 `num_ctx` 提到 8k/16k 会使机器进入 swap 并在 120s 内无法完成一次 `agent -m`；而 1024/2048 上下文会直接返回 400 `request exceeds available context size`。
 - 结论：**NullClaw 本体极轻，瓶颈在所选模型而非 Runtime**。要实时跑完整工具集，请给 NullClaw 配具备足够上下文与算力的 provider（远程 API 或更大内存的机器）；官网短 prompt 的 0.5B 推理通道继续保留，两者互不干扰。工作区原始文档已备份到服务器 `/opt/mox-nullclaw/workspace-defaults/`，可随时恢复。
 
+## QQ 官方机器人接入（NullClaw 原生通道）
+
+NullClaw 内置 `channels.qq`，使用 QQ 开放平台官方 WebSocket 网关**出站长连**，不需要公网回调地址、域名备案或内网穿透。
+
+1. 在 [QQ 开放平台](https://q.qq.com/) 取得 AppID / AppSecret，并确认消息接收方式为 WebSocket、已开启 C2C 单聊事件；手机 QQ 需主动添加机器人为好友。
+2. 只把凭证写入服务器私有配置（权限 `600`、属主为运行用户），不写入任何公开文件：
+
+```bash
+export QQ_APP_ID='<APP_ID>'
+export QQ_APP_SECRET='<APP_SECRET>'
+sudo bash scripts/configure-qq.sh
+```
+
+3. `QQConfig` 的 JSON 键为 snake_case；**默认 `receive_mode` 是 `webhook`**，必须显式设为 `websocket` 才会启动网关长连：
+
+```json
+"channels": {
+  "qq": {
+    "app_id": "<APP_ID>",
+    "app_secret": "<APP_SECRET>",
+    "sandbox": false,
+    "receive_mode": "websocket",
+    "allow_from": ["*"]
+  }
+}
+```
+
+4. 验收信号：`journalctl -u mox-nullclaw` 依次出现 `QQ channel starting`、`Access_token obtained`、`WebSocket connected`、`Received HELLO frame`、`Sending IDENTIFY`、`Received READY frame`、`Gateway READY — listening for messages`；`nullclaw doctor` 显示 `QQ configured`。
+
+### 与 0.5B 本地模型的实际性能边界
+
+- 通过 `tools.tool_customizations` 关闭全部内置工具并把描述置空，可将 NullClaw 的提示词从约 7,896 tokens 压到 **3,575 tokens**；工具能力保留在二进制中，需要时可按需重新启用。
+- 原 `mox-qwen05` 的 Modelfile 写死 `num_ctx 1024`，会直接返回 400 `request exceeds available context size`。用共享 blob 派生专用模型 `mox-qwen05-qq`（`PARAMETER num_ctx 4096`）并把 `agent.message_timeout_secs` 提到 `900`，不影响官网 1024 上下文策略。
+- 在 896 MiB / 2 vCPU 上实测 `agent -m "你好"`：**421s 返回真实回复**，`AGENT_EXIT=0`。响应慢是本地 0.5B 在 CPU 上处理 3,575 prompt tokens 的物理限制，不是通道问题；需要实时对话时给 NullClaw 配更强 provider，本地 0.5B 继续承担运维副驾与异步消息。
+
 ## 安全边界
 
+- 配置文件权限 `600`，只存于服务器私有目录；公开仓库仅含占位符与脚本。
 - Gateway 只绑定 `127.0.0.1:3000`，`require_pairing: true`，`allow_public_bind: false`，不直接暴露公网。
 - `autonomy.level = "supervised"`、`workspace_only = true`、`block_high_risk_commands = true`、`block_medium_risk_commands = true`；沙箱与审计开启。
 - systemd 限制 `MemoryMax=128M`、`CPUQuota=50%`、`NoNewPrivileges=true`、`ProtectSystem=strict`，专用非 root 用户运行。
